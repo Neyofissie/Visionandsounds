@@ -1,98 +1,38 @@
-"""Command line: `python -m autoclipper run <video-or-url>` and `python -m autoclipper upload <folder>`."""
+"""Command line: `python -m autoclipper run|upload|web ...`."""
 from __future__ import annotations
 
 import argparse
-import json
-import os
-import re
 import time
 from pathlib import Path
 
-from . import media, scoring, transcribe
-from .download import fetch
-from .render import RenderOptions, render_clip
-
-
-def _slug(text: str, n: int = 40) -> str:
-    s = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
-    return s[:n].strip("-") or "clip"
-
-
-def _heuristic_metadata(clip: scoring.Clip, extra_tags: list[str]) -> None:
-    first = re.split(r"(?<=[.!?])\s+", clip.text.strip())[0]
-    words = first.split()
-    title = " ".join(words[:9]).rstrip(",.;:") + ("..." if len(words) > 9 else "")
-    clip.title = clip.title or title[:1].upper() + title[1:]
-    kws = scoring.keywords(clip.text, 4)
-    clip.hashtags = clip.hashtags or [*kws, *extra_tags, "shorts"]
-    clip.description = clip.description or clip.text[:200].rsplit(" ", 1)[0] + "..."
+from .pipeline import JobOptions, run
 
 
 def cmd_run(a: argparse.Namespace) -> int:
-    media.require("ffmpeg")
-    out = Path(a.out).resolve()
-    out.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
-
-    print(f"[1/5] Getting video: {a.source}")
-    src = fetch(a.source, out / "_source")
-    info = media.probe(src)
-    print(f"      {info.width}x{info.height}, {info.duration:.0f}s")
-
-    print("[2/5] Transcribing")
-    if a.transcript:
-        tr = transcribe.load(Path(a.transcript))
-    else:
-        tr = transcribe.transcribe(src, out / "transcript.json", a.whisper_model, a.language, a.device)
-    words = transcribe.all_words(tr)
-    sents = transcribe.sentences(tr)
-    print(f"      {len(words)} words, {len(sents)} sentences")
-    if not sents:
-        print("No speech found; nothing to clip.")
+    opts = JobOptions(
+        source=a.source, count=a.count, min_len=a.min_len, max_len=a.max_len, transcript=a.transcript,
+        whisper_model=a.whisper_model, language=a.language, device=a.device, ai=a.ai, no_ai=a.no_ai,
+        context=a.context, layout=a.layout, style=a.style, font=a.font, fonts_dir=a.fonts_dir,
+        uppercase=not a.no_uppercase, hook=not a.no_hook, jumpcuts=not a.no_jumpcuts,
+        max_gap=a.max_gap, tags=a.tags or "", crf=a.crf, preset=a.preset,
+    )
+    out = Path(a.out).resolve()
+    try:
+        run(opts, out)
+    except RuntimeError as e:
+        print(f"Error: {e}")
         return 1
-
-    print("[3/5] Finding viral moments")
-    use_ai = not a.no_ai and (a.ai or os.environ.get("ANTHROPIC_API_KEY"))
-    clips: list[scoring.Clip] = []
-    if use_ai:
-        try:
-            from .ai import pick_with_claude
-            clips = pick_with_claude(sents, a.count, a.min_len, a.max_len, a.context)
-            print(f"      Claude picked {len(clips)} clips")
-        except RuntimeError as e:
-            print(f"      AI picking failed ({e}); using built-in scoring")
-    if not clips:
-        rms = media.audio_rms(src, hop=0.5) if info.has_audio else __import__("numpy").zeros(1)
-        clips = scoring.find_clips(sents, rms, 0.5, a.count, a.min_len, a.max_len)
-        print(f"      built-in scoring picked {len(clips)} clips")
-    clips = [scoring.snap_to_words(c, words) for c in clips]
-    extra = [t.strip().lstrip("#") for t in a.tags.split(",") if t.strip()] if a.tags else []
-    for c in clips:
-        _heuristic_metadata(c, extra)
-
-    print("[4/5] Editing clips")
-    opts = RenderOptions(layout=a.layout, jumpcuts=not a.no_jumpcuts, max_gap=a.max_gap,
-                         caption_style=a.style, font=a.font, fonts_dir=a.fonts_dir,
-                         uppercase=not a.no_uppercase, hook_title=not a.no_hook, crf=a.crf,
-                         preset=a.preset)
-    manifest = {"source": a.source, "language": tr.get("language", "en"), "clips": []}
-    for i, c in enumerate(clips, 1):
-        name = f"clip_{i:02d}_{_slug(c.title)}.mp4"
-        print(f"  [{i}/{len(clips)}] {c.start:7.1f}-{c.end:7.1f}s  score={c.score}  {c.title}")
-        stats = render_clip(src, info, words, c.start, c.end, c.title, out / name, opts)
-        print(f"        -> {name}  ({stats['duration']}s, layout={stats['layout']}, {stats['cuts']} jump cuts)")
-        manifest["clips"].append({
-            "file": name, "start": round(c.start, 2), "end": round(c.end, 2), "score": c.score,
-            "title": c.title, "description": c.description, "hashtags": c.hashtags,
-            "reason": c.reason, "transcript": c.text, "render": stats,
-            **({"breakdown": c.breakdown} if c.breakdown else {}),
-        })
-
-    (out / "clips.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
-    print(f"[5/5] Done in {time.time() - t0:.0f}s -> {out}")
+    print(f"Finished in {time.time() - t0:.0f}s -> {out}")
     if a.upload:
         return cmd_upload(argparse.Namespace(folder=str(out), **{k: getattr(a, k) for k in
                           ("client_secret", "token", "privacy", "schedule", "interval", "dry_run")}))
+    return 0
+
+
+def cmd_web(a: argparse.Namespace) -> int:
+    from .web import serve
+    serve(a.host, a.port, Path(a.data))
     return 0
 
 
@@ -153,6 +93,12 @@ def main(argv: list[str] | None = None) -> int:
     u.add_argument("folder")
     _upload_args(u)
     u.set_defaults(func=cmd_upload)
+
+    w = sub.add_parser("web", help="start the web app")
+    w.add_argument("--host", default="127.0.0.1")
+    w.add_argument("--port", type=int, default=8000)
+    w.add_argument("--data", default="projects", help="folder where projects are stored")
+    w.set_defaults(func=cmd_web)
 
     a = ap.parse_args(argv)
     return a.func(a)

@@ -34,7 +34,8 @@ def _service(client_secret: Path, token: Path):
 
 def upload_folder(folder: Path, client_secret: Path, token: Path, privacy: str = "private",
                   schedule_start: str | None = None, interval_hours: float = 24.0,
-                  category: str = "22", captions: bool = True, dry_run: bool = False) -> None:
+                  category: str = "22", captions: bool = True, dry_run: bool = False,
+                  only: set[str] | None = None, log=print) -> None:
     from googleapiclient.http import MediaFileUpload
 
     manifest = json.loads((folder / "clips.json").read_text())
@@ -42,8 +43,10 @@ def upload_folder(folder: Path, client_secret: Path, token: Path, privacy: str =
     yt = None if dry_run else _service(client_secret, token)
 
     for clip in manifest["clips"]:
+        if only is not None and clip["file"] not in only:
+            continue
         if clip.get("youtube_id"):
-            print(f"  skip {clip['file']} (already uploaded: {clip['youtube_id']})")
+            log(f"  skip {clip['file']} (already uploaded: {clip['youtube_id']})")
             continue
         tags = clip.get("hashtags", [])
         hashtags = " ".join(f"#{t}" for t in tags)
@@ -65,7 +68,7 @@ def upload_folder(folder: Path, client_secret: Path, token: Path, privacy: str =
             when += timedelta(hours=interval_hours)
 
         path = folder / clip["file"]
-        print(f"  upload {path.name}: {title!r} ({body['status'].get('publishAt', privacy)})")
+        log(f"  upload {path.name}: {title!r} ({body['status'].get('publishAt', privacy)})")
         if dry_run:
             continue
         req = yt.videos().insert(part="snippet,status", body=body,
@@ -74,9 +77,10 @@ def upload_folder(folder: Path, client_secret: Path, token: Path, privacy: str =
         while resp is None:
             status, resp = req.next_chunk()
             if status:
-                print(f"    {int(status.progress() * 100)}%", end="\r")
+                log(f"    {int(status.progress() * 100)}%")
         clip["youtube_id"] = resp["id"]
-        print(f"    done: https://youtube.com/shorts/{resp['id']}")
+        clip["youtube_publish_at"] = body["status"].get("publishAt")
+        log(f"    done: https://youtube.com/shorts/{resp['id']}")
 
         srt = path.with_suffix(".srt")
         if captions and srt.exists():
@@ -87,7 +91,7 @@ def upload_folder(folder: Path, client_secret: Path, token: Path, privacy: str =
                                       "name": "Captions", "isDraft": False}},
                     media_body=MediaFileUpload(str(srt), mimetype="application/octet-stream"),
                 ).execute()
-                print("    captions (CC) uploaded")
+                log("    captions (CC) uploaded")
             except Exception as e:  # captions are a bonus; don't fail the run
-                print(f"    captions upload skipped: {e}")
+                log(f"    captions upload skipped: {e}")
         (folder / "clips.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False))

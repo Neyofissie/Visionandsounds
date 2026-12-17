@@ -129,7 +129,7 @@ def keywords(text: str, k: int = 5) -> list[str]:
     i you he she we they me my your our their them his her not no do does did have has had just
     like really very can could would should will gonna wanna get got what when where who how why
     there here then than about from up down out if all one also because know think yeah um uh oh
-    i'm it's that's don't you're we're they're im""".split())
+    i'm it's that's don't you're we're they're im anyway gonna okay right well going thing things""".split())
     counts: dict[str, int] = {}
     for t in _tokens(text):
         if len(t) > 3 and t not in stop and not t.isdigit():

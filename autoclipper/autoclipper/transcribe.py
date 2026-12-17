@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 def transcribe(video: Path, cache: Path, model_size: str = "small", language: str | None = None,
-               device: str = "auto") -> dict:
+               device: str = "auto", on_progress=None) -> dict:
     if cache.exists():
         return load(cache)
     try:
@@ -35,8 +35,8 @@ def transcribe(video: Path, cache: Path, model_size: str = "small", language: st
         if words:
             segments.append({"start": round(s.start, 3), "end": round(s.end, 3),
                              "text": s.text.strip(), "words": words})
-        print(f"  transcribed {s.end:7.1f}s", end="\r", flush=True)
-    print()
+        if on_progress:
+            on_progress(s.end)
     data = {"language": info.language, "segments": segments}
     cache.write_text(json.dumps(data, ensure_ascii=False, indent=1))
     return data

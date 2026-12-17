@@ -35,7 +35,29 @@ pip install -r requirements.txt
 
 The first run downloads the Whisper model (~500 MB for `small`) and a 230 KB face-detection model.
 
-## Use
+## Web app
+
+```bash
+python -m autoclipper web          # then open http://127.0.0.1:8000
+```
+
+- **New project**: paste a link or drag in a file, choose the number and length of clips, turn
+  Claude on or off, and pick the framing, caption colour, ALL CAPS, title banner and jump cuts. A
+  live phone preview shows the style.
+- **Progress**: each project shows its steps (get video, transcribe, find moments, edit clips), a
+  progress bar and a log. Work runs in the background, one task at a time, so you can start several
+  projects and leave them queued.
+- **Review**: watch each clip in the browser, edit its title, description and hashtags, re-render
+  it (for a new title banner, framing or caption colour), download the MP4 or captions, or delete it.
+- **Upload**: pick clips and upload them to YouTube right away or on a schedule
+  (e.g. one every 24 hours). Uploaded clips link to their Short.
+- **Settings**: add a Claude API key (kept in memory only) and your Google `client_secret.json`.
+
+Projects are stored in `./projects/` (change with `--data`) and are still there after a restart.
+The server only listens on your own computer by default. Use `--host 0.0.0.0` only on a network
+you trust: the app has no login.
+
+## Command line
 
 ```bash
 # Clip a YouTube video into 5 Shorts (built-in scoring)
@@ -111,7 +133,10 @@ people's content as "reused content", which can't be monetized and risks copyrig
 
 ```
 autoclipper/
-  cli.py         command line, pipeline orchestration
+  cli.py         command line
+  pipeline.py    the clipping pipeline (shared by the CLI and web app)
+  web.py         web app server (FastAPI) + background worker
+  static/        the web app's page (index.html)
   download.py    yt-dlp / local files
   transcribe.py  faster-whisper -> words with timestamps (cached JSON)
   scoring.py     built-in viral-moment scoring

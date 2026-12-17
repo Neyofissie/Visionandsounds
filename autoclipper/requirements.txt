@@ -3,6 +3,10 @@ numpy>=1.26
 opencv-python-headless>=4.9
 yt-dlp>=2024.1
 pydantic>=2.6
+# Web app
+fastapi>=0.110
+uvicorn>=0.29
+python-multipart>=0.0.9
 # Optional: AI clip picking + titles (Claude)
 anthropic>=2.0
 # Optional: YouTube upload
