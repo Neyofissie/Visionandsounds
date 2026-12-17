@@ -19,14 +19,18 @@ from pathlib import Path
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi import Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from . import pipeline
+from . import auth, pipeline
 
 STATIC = Path(__file__).parent / "static"
 ID_RE = re.compile(r"^[a-z0-9-]{6,64}$")
 ALLOWED_EXT = {".mp4", ".mov", ".mkv", ".webm", ".m4v", ".avi", ".mp3", ".m4a", ".wav"}
+
+
+class LoginIn(BaseModel):
+    password: str
 
 
 class KeyIn(BaseModel):
@@ -62,6 +66,8 @@ class Store:
         threading.Thread(target=self._worker, daemon=True).start()
         # Anything that was mid-run when the server stopped can't resume.
         for d in self.root.iterdir():
+            if not d.is_dir():
+                continue
             st = self._read(d / "status.json")
             if st and st.get("state") in ("queued", "running"):
                 st.update(state="error", message="Interrupted: the server stopped while this was running.")
@@ -123,56 +129,185 @@ class Store:
                     self.set_status(pid, state="error", message=msg, log=f"Error: {msg}", task=None)
 
 
-def create_app(data: Path) -> FastAPI:
+PUBLIC = {"/login", "/healthz", "/manifest.webmanifest", "/icon.svg"}
+
+MANIFEST = {"name": "AutoClipper", "short_name": "AutoClipper", "start_url": "/", "display": "standalone",
+            "background_color": "#0b0c0e", "theme_color": "#0b0c0e",
+            "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}]}
+ICON = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="112" '
+        'fill="#ffd23f"/><path d="M200 150 L370 256 L200 362 Z" fill="#1a1500"/></svg>')
+
+
+def create_app(data: Path, local: bool = True) -> FastAPI:
     store = Store(data)
-    app = FastAPI(title="AutoClipper", docs_url=None, redoc_url=None)
+    app = FastAPI(title="AutoClipper", docs_url=None, redoc_url=None, openapi_url=None)
+    secret_file = store.root / "client_secret.json"
+    token_file = store.root / "token.json"
+    cookies_file = store.root / "cookies.txt"
+    os.environ.setdefault("YTDLP_COOKIES", str(cookies_file))
+    oauth_pending: dict[str, tuple[str | None, float]] = {}
+    channel_cache: dict[str, str | None] = {}
 
     @app.middleware("http")
     async def guard(request: Request, call_next):
+        path = request.url.path
+        if path not in PUBLIC and not auth.valid(request.cookies.get(auth.COOKIE)):
+            if path.startswith(("/api/", "/files/")):
+                return JSONResponse({"detail": "Please sign in"}, status_code=401)
+            return RedirectResponse("/login", status_code=303)
         # Changes must come from our own page: the custom header forces browsers to run a
         # CORS preflight, which this server never approves, so other websites can't post here.
         if request.method in ("POST", "PATCH", "PUT", "DELETE") and request.headers.get("x-autoclipper") != "1":
             return JSONResponse({"detail": "Missing X-AutoClipper header"}, status_code=403)
-        return await call_next(request)
-    secret_file = store.root / "client_secret.json"
-    token_file = store.root / "token.json"
+        resp = await call_next(request)
+        resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resp.headers.setdefault("Referrer-Policy", "same-origin")
+        resp.headers.setdefault("X-Frame-Options", "DENY")
+        return resp
 
-    # ---- UI ----------------------------------------------------------------
+    def public_url(request: Request) -> str:
+        url = os.environ.get("PUBLIC_URL") or os.environ.get("RENDER_EXTERNAL_URL") or str(request.base_url)
+        return url.rstrip("/")
+
+    def redirect_uri(request: Request) -> str:
+        return public_url(request) + "/oauth/youtube/callback"
+
+    def client_type() -> str | None:
+        try:
+            d = json.loads(secret_file.read_text())
+            return "web" if "web" in d else "installed" if "installed" in d else None
+        except (FileNotFoundError, json.JSONDecodeError):
+            return None
+
+    # ---- UI / login ------------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
     def index():
         return (STATIC / "index.html").read_text(encoding="utf-8")
 
+    @app.get("/healthz")
+    def healthz():
+        return {"ok": True}
+
+    @app.get("/manifest.webmanifest")
+    def manifest():
+        return JSONResponse(MANIFEST, media_type="application/manifest+json")
+
+    @app.get("/icon.svg")
+    def icon():
+        return HTMLResponse(ICON, media_type="image/svg+xml")
+
+    @app.get("/login", response_class=HTMLResponse)
+    def login_page():
+        if not auth.enabled():
+            return RedirectResponse("/", status_code=303)
+        return auth.LOGIN_PAGE
+
+    @app.post("/login")
+    def login(body: LoginIn, request: Request):
+        ip = request.client.host if request.client else "?"
+        if auth.locked(ip):
+            raise HTTPException(429, "Too many wrong passwords. Try again in 10 minutes.")
+        if not auth.check(ip, body.password):
+            raise HTTPException(401, "Wrong password.")
+        resp = JSONResponse({"ok": True})
+        resp.set_cookie(auth.COOKIE, auth.make_token(), max_age=auth.MAX_AGE, httponly=True, samesite="lax",
+                        secure=request.url.scheme == "https")
+        return resp
+
+    @app.post("/logout")
+    def logout():
+        resp = JSONResponse({"ok": True})
+        resp.delete_cookie(auth.COOKIE)
+        return resp
+
     # ---- settings ------------------------------------------------------------
     @app.get("/api/settings")
-    def settings():
+    def settings(request: Request):
+        connected = token_file.exists()
+        if connected and "name" not in channel_cache and secret_file.exists():
+            from .upload import channel_name
+            channel_cache["name"] = channel_name(secret_file, token_file)
         return {"ai_available": pipeline.ai_available(),
-                "youtube_secret": secret_file.exists(), "youtube_connected": token_file.exists(),
-                "data_dir": str(store.root)}
+                "youtube_secret": secret_file.exists(), "youtube_connected": connected,
+                "youtube_client_type": client_type(), "youtube_channel": channel_cache.get("name"),
+                "redirect_uri": redirect_uri(request), "local": local, "auth": auth.enabled(),
+                "cookies": cookies_file.exists(), "data_dir": str(store.root)}
 
     @app.post("/api/settings/anthropic-key")
-    def set_key(body: KeyIn):
+    def set_key(body: KeyIn, request: Request):
         key = body.key.strip()
         if key:
             os.environ["ANTHROPIC_API_KEY"] = key  # this server process only; never written to disk
         else:
             os.environ.pop("ANTHROPIC_API_KEY", None)
-        return settings()
+        return settings(request)
 
     @app.post("/api/settings/youtube-secret")
-    async def set_secret(file: UploadFile = File(...)):
+    async def set_secret(request: Request, file: UploadFile = File(...)):
         raw = await file.read()
         try:
             data = json.loads(raw)
             assert "installed" in data or "web" in data
         except Exception:
             raise HTTPException(400, "That isn't a Google OAuth client file (client_secret.json).")
+        if not local and "web" not in data:
+            raise HTTPException(400, "On a hosted server, create the OAuth client as type \"Web application\" "
+                                     f"with this redirect URI: {redirect_uri(request)}")
         secret_file.write_bytes(raw)
-        return settings()
+        token_file.unlink(missing_ok=True)
+        channel_cache.clear()
+        return settings(request)
 
     @app.delete("/api/settings/youtube-token")
-    def disconnect_youtube():
+    def disconnect_youtube(request: Request):
         token_file.unlink(missing_ok=True)
-        return settings()
+        channel_cache.clear()
+        return settings(request)
+
+    @app.post("/api/settings/cookies")
+    async def set_cookies(request: Request, file: UploadFile = File(...)):
+        raw = await file.read()
+        if b"# Netscape HTTP Cookie File" not in raw[:200] and b"\t" not in raw:
+            raise HTTPException(400, "That doesn't look like a cookies.txt file (Netscape format).")
+        cookies_file.write_bytes(raw)
+        return settings(request)
+
+    @app.delete("/api/settings/cookies")
+    def delete_cookies(request: Request):
+        cookies_file.unlink(missing_ok=True)
+        return settings(request)
+
+    @app.get("/oauth/youtube/start")
+    def oauth_start(request: Request):
+        if client_type() != "web":
+            raise HTTPException(400, "Upload a Web application client_secret.json in Settings first.")
+        from .upload import web_auth_start
+        if request.url.scheme == "http":
+            os.environ["OAUTHLIB_INSECURE_TRANSPORT"] = "1"  # local testing over plain http
+        url, state, verifier = web_auth_start(secret_file, redirect_uri(request))
+        now = time.time()
+        for k in [k for k, (_, t) in oauth_pending.items() if now - t > 900]:
+            oauth_pending.pop(k)
+        oauth_pending[state] = (verifier, now)
+        return RedirectResponse(url, status_code=303)
+
+    @app.get("/oauth/youtube/callback")
+    def oauth_callback(request: Request, state: str = "", error: str = ""):
+        if error:
+            return RedirectResponse(f"/#/settings?yt=error&msg={error}", status_code=303)
+        pending = oauth_pending.pop(state, None)
+        if not pending:
+            return RedirectResponse("/#/settings?yt=error&msg=expired", status_code=303)
+        from .upload import web_auth_finish
+        cb = redirect_uri(request) + "?" + request.url.query
+        try:
+            web_auth_finish(secret_file, redirect_uri(request), state, pending[0], cb, token_file)
+        except Exception as e:
+            traceback.print_exc()
+            return RedirectResponse("/#/settings?yt=error&msg=" + re.sub(r"[^\w .-]", "", str(e))[:120],
+                                    status_code=303)
+        channel_cache.clear()
+        return RedirectResponse("/#/settings?yt=ok", status_code=303)
 
     # ---- projects ------------------------------------------------------------
     def summary(d: Path) -> dict:
@@ -310,6 +445,8 @@ def create_app(data: Path) -> FastAPI:
         d = store.dir(pid)
         if not secret_file.exists():
             raise HTTPException(400, "Add your Google client_secret.json in Settings first.")
+        if not local and not token_file.exists():
+            raise HTTPException(400, "Connect YouTube in Settings first.")
         if body.privacy not in ("private", "unlisted", "public"):
             raise HTTPException(400, "Invalid privacy")
         if store.status(pid).get("state") in ("queued", "running"):
@@ -321,7 +458,8 @@ def create_app(data: Path) -> FastAPI:
             from .upload import upload_folder
             progress("upload", 0.05, "Connecting to YouTube (a sign-in window may open on this computer)")
             upload_folder(d, secret_file, token_file, body.privacy, body.schedule or None, body.interval,
-                          only=set(body.files), log=lambda m: progress("upload", 0.5, m.strip()))
+                          only=set(body.files), log=lambda m: progress("upload", 0.5, m.strip()),
+                          interactive=local)
             progress("done", 1.0, "Upload finished")
 
         store.submit(pid, "upload", task)
@@ -341,5 +479,10 @@ def create_app(data: Path) -> FastAPI:
 
 def serve(host: str = "127.0.0.1", port: int = 8000, data: Path = Path("projects")) -> None:
     import uvicorn
-    print(f"AutoClipper is running: open http://{host}:{port} in your browser")
-    uvicorn.run(create_app(data), host=host, port=port, log_level="warning")
+    local = host in ("127.0.0.1", "localhost", "::1")
+    if not local and not auth.enabled():
+        raise SystemExit("Refusing to listen on a public address without a password. "
+                         "Set APP_PASSWORD (and ideally SECRET_KEY), then start again.")
+    print(f"AutoClipper is running on http://{host}:{port}" + ("" if local else " (password protected)"))
+    uvicorn.run(create_app(data, local=local), host=host, port=port, log_level="warning",
+                proxy_headers=True, forwarded_allow_ips="*")

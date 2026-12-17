@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import time
 from pathlib import Path
 
@@ -95,9 +96,9 @@ def main(argv: list[str] | None = None) -> int:
     u.set_defaults(func=cmd_upload)
 
     w = sub.add_parser("web", help="start the web app")
-    w.add_argument("--host", default="127.0.0.1")
-    w.add_argument("--port", type=int, default=8000)
-    w.add_argument("--data", default="projects", help="folder where projects are stored")
+    w.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
+    w.add_argument("--port", type=int, default=int(os.environ.get("PORT", 8000)))
+    w.add_argument("--data", default=os.environ.get("DATA_DIR", "projects"), help="folder where projects are stored")
     w.set_defaults(func=cmd_web)
 
     a = ap.parse_args(argv)

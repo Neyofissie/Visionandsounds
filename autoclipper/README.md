@@ -54,8 +54,49 @@ python -m autoclipper web          # then open http://127.0.0.1:8000
 - **Settings**: add a Claude API key (kept in memory only) and your Google `client_secret.json`.
 
 Projects are stored in `./projects/` (change with `--data`) and are still there after a restart.
-The server only listens on your own computer by default. Use `--host 0.0.0.0` only on a network
-you trust: the app has no login.
+The server only listens on your own computer by default. To reach it from other devices, set
+`APP_PASSWORD` and start it with `--host 0.0.0.0`; it refuses to listen publicly without a password.
+
+## Deploy online (use it from your phone)
+
+The repo includes a `Dockerfile` and a Render blueprint (`render.yaml`), so it runs on any host
+that can run a Docker container with about 2 GB of RAM and a disk.
+
+### Render (can be done entirely from a phone)
+
+1. Sign in at [dashboard.render.com](https://dashboard.render.com) with GitHub.
+2. **New → Blueprint**, pick this repository and the branch to deploy.
+3. Fill in **APP_PASSWORD** (the password you'll type to open the app). **ANTHROPIC_API_KEY** is
+   optional and turns on Claude clip picking. **SECRET_KEY** is generated for you.
+4. Tap **Apply**. The first build takes about 10 minutes. You then get an address like
+   `https://autoclipper-xxxx.onrender.com`.
+5. Open it on your phone, sign in, and use **Share → Add to Home Screen** to get an app icon.
+
+The blueprint asks for Render's *Standard* plan (2 GB RAM) plus a 10 GB disk for your projects;
+both are paid (see [render.com/pricing](https://render.com/pricing)). Smaller plans run out of
+memory during transcription. You can change the plan on the Blueprint screen before applying.
+
+### Other hosts
+
+Railway, Fly.io, Google Cloud Run, a VPS and so on all work with the Dockerfile. Set:
+
+| Variable | Needed | What it is |
+|---|---|---|
+| `APP_PASSWORD` | yes | login password; the app won't start on a public address without one |
+| `SECRET_KEY` | recommended | any long random string, used to sign login cookies |
+| `ANTHROPIC_API_KEY` | optional | turns on Claude clip picking and titles |
+| `PUBLIC_URL` | if not on Render | the app's https address, used for the YouTube sign-in redirect |
+| `PORT` | set by most hosts | port to listen on (default 8000) |
+| `DATA_DIR` | optional | where projects are stored (default `/data`; mount a persistent disk there) |
+
+### YouTube on a hosted app
+
+- **Uploading:** in Google Cloud Console create the OAuth client as **Web application** and add
+  `https://YOUR-APP-ADDRESS/oauth/youtube/callback` as an authorized redirect URI. Settings shows the
+  exact address. Upload the JSON in Settings and tap **Connect YouTube**.
+- **Downloading from links:** YouTube often blocks downloads from cloud servers ("confirm you're
+  not a bot"). If that happens, upload the video file from your phone instead, or add a
+  `cookies.txt` from a spare Google account in Settings.
 
 ## Command line
 
@@ -136,6 +177,7 @@ autoclipper/
   cli.py         command line
   pipeline.py    the clipping pipeline (shared by the CLI and web app)
   web.py         web app server (FastAPI) + background worker
+  auth.py        password login for the hosted app
   static/        the web app's page (index.html)
   download.py    yt-dlp / local files
   transcribe.py  faster-whisper -> words with timestamps (cached JSON)

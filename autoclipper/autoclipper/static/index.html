@@ -4,6 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>AutoClipper</title>
+<meta name="theme-color" content="#0b0c0e">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<link rel="apple-touch-icon" href="/icon.svg">
 <style>
 :root{
   --bg:#0b0c0e; --panel:#121317; --panel2:#181a1f; --line:#24272e; --line2:#30343c;
@@ -154,17 +160,53 @@ details summary:before{content:"+ "} details[open] summary:before{content:"– "
 ol.steps-list{margin:6px 0 0;padding-left:20px;color:var(--muted);font-size:13px}
 ol.steps-list li{margin:3px 0}
 .hidden{display:none!important}
-@media (max-width:900px){.app{grid-template-columns:1fr}.side{display:none}.grid2{grid-template-columns:1fr}.phone{display:none}.steps{grid-template-columns:repeat(2,1fr)}.wrap{padding:22px 16px 60px}}
+.topbar{display:none}
+.scrim{display:none}
+@media (max-width:900px){
+  .app{grid-template-columns:1fr;height:100dvh;grid-template-rows:auto 1fr}
+  .topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 14px 10px;border-bottom:1px solid var(--line);background:#0d0e11;position:sticky;top:0;z-index:5}
+  .topbar .brand{padding:0}
+  .iconbtn{width:42px;height:42px;border-radius:10px;border:1px solid var(--line2);background:var(--panel2);display:grid;place-items:center;cursor:pointer;padding:0}
+  .iconbtn span,.iconbtn span:before,.iconbtn span:after{display:block;width:18px;height:2px;background:var(--text);border-radius:1px;position:relative;content:""}
+  .iconbtn span:before{position:absolute;top:-6px}.iconbtn span:after{position:absolute;top:6px}
+  .side{position:fixed;inset:0 auto 0 0;width:min(84vw,320px);z-index:12;transform:translateX(-105%);transition:transform .22s ease;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}
+  .app.drawer .side{transform:none;box-shadow:20px 0 50px rgba(0,0,0,.5)}
+  .app.drawer .scrim{display:block;position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:11}
+  .pitem{padding:10px}
+  .main{grid-row:2}
+  .wrap{padding:20px 14px calc(60px + env(safe-area-inset-bottom))}
+  h1{font-size:23px}
+  .grid2{grid-template-columns:1fr}.phone{display:none}
+  .cols3{grid-template-columns:1fr 1fr}
+  .steps{grid-template-columns:repeat(2,1fr)}
+  .input,select.input,textarea.input,.tinput{font-size:16px}
+  .btn{padding:11px 14px}.btn.sm{padding:9px 12px;font-size:13.5px}
+  .tabs{display:flex}.tabs button{flex:1;padding:9px 10px}
+  .seg{grid-auto-flow:row;grid-template-columns:1fr 1fr}
+  .swatches{display:grid;grid-template-columns:1fr 1fr}
+  .phead{flex-direction:column;gap:12px}.phead .actions{width:100%}.phead .actions .btn{flex:1}
+  .clips{grid-template-columns:1fr;gap:16px}
+  .vid{max-height:72vh;aspect-ratio:auto}.vid video{max-height:72vh;aspect-ratio:9/16}
+  .cfoot .btn{flex:1}
+  .modal{place-items:end stretch;padding:0}
+  .modal .card{width:100%;border-radius:16px 16px 0 0;padding-bottom:calc(20px + env(safe-area-inset-bottom));max-height:88dvh}
+  .row.wrapm{flex-wrap:wrap}.row.wrapm>.btn{flex:1}
+  .toast{bottom:calc(18px + env(safe-area-inset-bottom));width:calc(100vw - 28px);text-align:center}
+}
 </style>
 </head>
 <body>
-<div class="app">
+<div class="app" id="app">
+  <header class="topbar"><a class="brand" href="#/new"><span class="logo"></span>AutoClipper</a>
+    <button class="iconbtn" id="menuBtn" aria-label="Open menu"><span></span></button></header>
+  <div class="scrim" id="scrim"></div>
   <aside class="side">
     <a class="brand" href="#/new"><span class="logo"></span>AutoClipper</a>
     <a class="btn primary new" href="#/new">+ New project</a>
     <div class="plabel">Projects</div>
     <div class="plist" id="plist"></div>
-    <div class="sfoot"><a href="#/settings" id="navSettings"><span class="dot" id="aiDot"></span>Settings</a></div>
+    <div class="sfoot"><a href="#/settings" id="navSettings"><span class="dot" id="aiDot"></span>Settings</a>
+      <a href="#" id="logout" class="hidden">Sign out</a></div>
   </aside>
   <main class="main"><div class="wrap" id="view"></div></main>
 </div>
@@ -261,22 +303,37 @@ ol.steps-list li{margin:3px 0}
       <h2><span class="dot" id="sAiDot" style="display:inline-block;margin-right:8px"></span>Claude AI</h2>
       <p class="hint" id="sAiText" style="margin-top:-6px"></p>
       <div class="row" style="margin-top:12px"><input class="input grow" type="password" id="key" placeholder="Paste an Anthropic API key (sk-ant-…)" autocomplete="off"><button class="btn" id="saveKey">Save</button></div>
-      <div class="hint">The key is kept in memory only until the server stops. To keep it, run <span class="kbd">ant auth login</span> or set <span class="kbd">ANTHROPIC_API_KEY</span> before starting the app.</div>
+      <div class="hint">The key is kept in memory only until the server restarts. To keep it, set <span class="kbd">ANTHROPIC_API_KEY</span> in your host's environment settings (or run <span class="kbd">ant auth login</span> on your own computer).</div>
     </div>
     <div class="card">
       <h2><span class="dot" id="sYtDot" style="display:inline-block;margin-right:8px"></span>YouTube</h2>
       <p class="hint" id="sYtText" style="margin-top:-6px"></p>
-      <div class="row" style="margin-top:12px">
+      <div class="row wrapm" style="margin-top:12px">
         <label class="btn"><input type="file" id="secret" accept=".json,application/json" hidden>Upload client_secret.json</label>
+        <a class="btn primary hidden" id="connectYt" href="/oauth/youtube/start">Connect YouTube</a>
         <button class="btn ghost danger" id="disconnect">Sign out of YouTube</button>
       </div>
-      <ol class="steps-list">
+      <ol class="steps-list" id="ytStepsWeb">
         <li>In Google Cloud Console, create a project and enable <b>YouTube Data API v3</b>.</li>
         <li>Set up the OAuth consent screen and add your Google account as a test user.</li>
-        <li>Create an OAuth client ID of type <b>Desktop app</b>, download the JSON, and upload it here.</li>
-        <li>The first upload opens a Google sign-in window on the computer running AutoClipper.</li>
+        <li>Create an OAuth client ID of type <b>Web application</b>. Under <i>Authorized redirect URIs</i>, add:<br><span class="kbd" id="redirUri" style="word-break:break-all"></span></li>
+        <li>Download the JSON, upload it here, then tap <b>Connect YouTube</b>.</li>
+      </ol>
+      <ol class="steps-list hidden" id="ytStepsLocal">
+        <li>In Google Cloud Console, create a project and enable <b>YouTube Data API v3</b>.</li>
+        <li>Set up the OAuth consent screen and add your Google account as a test user.</li>
+        <li>Create an OAuth client ID of type <b>Desktop app</b> (or <b>Web application</b> with the redirect URI <span class="kbd" id="redirUri2"></span>), download the JSON, and upload it here.</li>
+        <li>With a Desktop app client, the first upload opens a Google sign-in window on this computer.</li>
       </ol>
       <div class="hint">The default API quota allows about 6 uploads a day. Until Google reviews your project, uploads stay private.</div>
+    </div>
+    <div class="card">
+      <h2><span class="dot" id="sCkDot" style="display:inline-block;margin-right:8px"></span>YouTube downloads (optional)</h2>
+      <p class="hint" style="margin-top:-6px">YouTube often blocks downloads from cloud servers with "confirm you're not a bot". If links fail, upload the video file instead, or add a <span class="kbd">cookies.txt</span> exported from a browser that's signed in to YouTube. Use a spare Google account: these cookies let the server act as that account.</p>
+      <div class="row wrapm" style="margin-top:12px">
+        <label class="btn"><input type="file" id="cookies" accept=".txt,text/plain" hidden>Upload cookies.txt</label>
+        <button class="btn ghost danger" id="rmCookies">Remove cookies</button>
+      </div>
     </div>
     <div class="card"><h2>Storage</h2><div class="hint">Projects are saved in <span class="kbd" id="dataDir"></span></div></div>
   </div>
@@ -292,6 +349,7 @@ async function api(path, opts = {}) {
   const r = await fetch(path, {...opts, headers: {...(opts.headers || {}), "X-AutoClipper": "1"}});
   const isJson = (r.headers.get("content-type") || "").includes("json");
   const data = isJson ? await r.json() : await r.text();
+  if (r.status === 401) { location.href = "/login"; throw new Error("Please sign in"); }
   if (!r.ok) throw new Error((data && data.detail) || r.statusText);
   return data;
 }
@@ -326,7 +384,9 @@ async function loadSettings() {
 function route() {
   clearTimeout(pollTimer);
   $$(".modal").forEach(m => m.remove());
-  const h = location.hash || "#/new";
+  $("#app").classList.remove("drawer");
+  const full = location.hash || "#/new";
+  const h = full.split("?")[0];
   $("#navSettings").classList.toggle("on", h === "#/settings");
   const m = h.match(/^#\/p\/([\w-]+)/);
   current = m ? m[1] : null;
@@ -539,8 +599,8 @@ async function openUpload(id) {
   await loadSettings();
   const p = await api("/api/projects/" + id);
   const clips = (p.manifest && p.manifest.clips) || [];
-  if (!settings.youtube_secret) {
-    const m = modal(`<h2>Connect YouTube first</h2><p class="hint">Add your Google <span class="kbd">client_secret.json</span> in Settings. It takes about five minutes the first time.</p>
+  if (!settings.youtube_secret || (!settings.local && !settings.youtube_connected)) {
+    const m = modal(`<h2>Connect YouTube first</h2><p class="hint">In Settings, add your Google <span class="kbd">client_secret.json</span> and connect your channel. It takes about five minutes the first time.</p>
       <div class="row" style="margin-top:16px;justify-content:flex-end"><button class="btn ghost" id="c">Close</button><a class="btn primary" href="#/settings" id="g">Open Settings</a></div>`);
     $("#c", m).onclick = () => m.remove(); $("#g", m).onclick = () => m.remove(); return;
   }
@@ -570,7 +630,7 @@ async function openUpload(id) {
     const body = {files, privacy: $("#uPriv", m).value, interval: +$("#uEvery", m).value || 24,
       schedule: sched ? new Date($("#uStart", m).value).toISOString() : null};
     if (sched && body.privacy !== "private") body.privacy = "private";
-    try { await api(`/api/projects/${id}/upload`, jsonOpts("POST", body)); m.remove(); toast("Upload started. If this is the first time, finish the Google sign-in in the window that opened."); viewProject(id); }
+    try { await api(`/api/projects/${id}/upload`, jsonOpts("POST", body)); m.remove(); toast(settings.local && !settings.youtube_connected ? "Upload started. Finish the Google sign-in in the window that opened." : "Upload started"); viewProject(id); }
     catch (e) { toast(e.message, true); }
   };
 }
@@ -581,10 +641,18 @@ async function viewSettings() {
   const paint = () => {
     $("#sAiDot").className = "dot" + (settings.ai_available ? " ok" : "");
     $("#sAiText").textContent = settings.ai_available ? "Connected. New projects can use Claude to pick clips and write titles." : "Not connected. AutoClipper will use its built-in scoring.";
+    const web = settings.youtube_client_type === "web";
     $("#sYtDot").className = "dot" + (settings.youtube_connected ? " ok" : settings.youtube_secret ? " run" : "");
-    $("#sYtText").textContent = settings.youtube_connected ? "Signed in. Uploads go to the channel you signed in with."
-      : settings.youtube_secret ? "Client file added. You'll sign in with Google on your first upload." : "Not set up.";
+    $("#sYtText").textContent = settings.youtube_connected
+      ? "Connected" + (settings.youtube_channel ? ` to ${settings.youtube_channel}` : "") + ". Uploads go to this channel."
+      : settings.youtube_secret ? (web ? "Client file added. Tap Connect YouTube to sign in with Google." : "Client file added. You'll sign in with Google on your first upload.")
+      : "Not set up.";
+    $("#connectYt").classList.toggle("hidden", !web || settings.youtube_connected);
     $("#disconnect").classList.toggle("hidden", !settings.youtube_connected);
+    $("#redirUri").textContent = settings.redirect_uri; $("#redirUri2").textContent = settings.redirect_uri;
+    $("#ytStepsWeb").classList.toggle("hidden", settings.local); $("#ytStepsLocal").classList.toggle("hidden", !settings.local);
+    $("#sCkDot").className = "dot" + (settings.cookies ? " ok" : "");
+    $("#rmCookies").classList.toggle("hidden", !settings.cookies);
     $("#dataDir").textContent = settings.data_dir;
     $("#aiDot").className = "dot" + (settings.ai_available ? " ok" : "");
   };
@@ -599,11 +667,25 @@ async function viewSettings() {
     catch (err) { toast(err.message, true); }
   };
   $("#disconnect").onclick = async () => { settings = await api("/api/settings/youtube-token", {method: "DELETE"}); paint(); };
+  $("#cookies").onchange = async e => {
+    const fd = new FormData(); fd.append("file", e.target.files[0]);
+    try { settings = await api("/api/settings/cookies", {method: "POST", body: fd}); paint(); toast("Cookies saved"); }
+    catch (err) { toast(err.message, true); }
+  };
+  $("#rmCookies").onclick = async () => { settings = await api("/api/settings/cookies", {method: "DELETE"}); paint(); };
+  const q = new URLSearchParams((location.hash.split("?")[1]) || "");
+  if (q.get("yt") === "ok") toast("YouTube connected");
+  else if (q.get("yt") === "error") toast("YouTube sign-in failed: " + (q.get("msg") || "unknown error"), true);
+  if (q.get("yt")) history.replaceState(null, "", "#/settings");
 }
 
 /* ---------- boot ---------- */
+$("#menuBtn").onclick = () => $("#app").classList.add("drawer");
+$("#scrim").onclick = () => $("#app").classList.remove("drawer");
+$("#logout").onclick = async e => { e.preventDefault(); await api("/logout", {method: "POST"}).catch(() => {}); location.href = "/login"; };
 (async () => {
   await loadSettings().catch(() => {});
+  $("#logout").classList.toggle("hidden", !settings.auth);
   route();
   setInterval(loadProjects, 4000);
 })();

@@ -1,0 +1,18 @@
+# One-click deploy on Render: Dashboard -> New -> Blueprint -> pick this repo.
+services:
+  - type: web
+    name: autoclipper
+    runtime: docker
+    plan: standard          # 2 GB RAM. Speech recognition and video rendering need it; smaller plans run out of memory.
+    healthCheckPath: /healthz
+    disk:
+      name: autoclipper-data
+      mountPath: /data      # projects, clips, YouTube sign-in
+      sizeGB: 10
+    envVars:
+      - key: APP_PASSWORD   # the password you'll type on your phone
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ANTHROPIC_API_KEY   # optional: lets Claude pick clips and write titles
+        sync: false
